@@ -13,7 +13,6 @@ Improvements over v1:
 import json
 import logging
 import time
-from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -21,6 +20,8 @@ from datasets import Dataset, Features, Sequence, Value
 from datasets import Image as HFImage
 from PIL import Image, UnidentifiedImageError
 from tqdm import tqdm
+
+from splits import split_records
 
 logging.basicConfig(
     level=logging.INFO,
@@ -30,7 +31,7 @@ logging.basicConfig(
 log = logging.getLogger(__name__)
 
 OUTPUT_DIR = Path("data")
-IMAGES_DIR = OUTPUT_DIR / "images"
+IMAGES_DIR = OUTPUT_DIR / "processed"  # output of crop_rotate.py + orient.py
 RECORDS_PATH = OUTPUT_DIR / "scraped_records.json"
 CHECKPOINT_PATH = OUTPUT_DIR / "upload_checkpoint.json"
 REPO_ID = "Sigurdur/19th-century-icelandic-letters"
@@ -41,24 +42,25 @@ REPO_ID = "Sigurdur/19th-century-icelandic-letters"
 # ---------------------------------------------------------------------------
 
 
-def load_image(lid: int, idx: int) -> Image.Image | None:
+def load_image(lid: int, idx: int) -> dict | None:
+    """Return the JPEG file as it is, so it is not re-encoded (PIL images become PNG)."""
     path = IMAGES_DIR / str(lid) / f"{idx}.jpg"
     if not path.exists():
         return None
     try:
-        img = Image.open(path)
-        img.load()  # force decode now, while path is still open
-        return img.convert("RGB")
+        with Image.open(path) as img:
+            img.verify()
+        return {"bytes": path.read_bytes(), "path": f"{lid}_{idx}.jpg"}
     except (UnidentifiedImageError, OSError) as exc:
         log.warning("Skipping corrupt image %s: %s", path, exc)
         return None
 
 
-def load_images_parallel(lid: int, count: int, max_workers: int) -> list[Image.Image]:
+def load_images_parallel(lid: int, count: int, max_workers: int) -> list[dict]:
     """Load all pages of a letter in parallel. Order is preserved."""
     if count == 0:
         return []
-    results: dict[int, Image.Image | None] = {}
+    results: dict[int, dict | None] = {}
     with ThreadPoolExecutor(max_workers=min(max_workers, count)) as pool:
         futures = {pool.submit(load_image, lid, i): i for i in range(count)}
         for fut in as_completed(futures):
@@ -135,37 +137,6 @@ STRING_FIELDS = [
     "text_plain",
     "text_html",
 ]
-
-
-# ---------------------------------------------------------------------------
-# Train / val / test split  (stratified by writer)
-# ---------------------------------------------------------------------------
-
-
-def split_records(
-    records: list[dict],
-) -> tuple[list[dict], list[dict], list[dict]]:
-    writers: dict[str, list[dict]] = defaultdict(list)
-    for r in records:
-        writers[r.get("writer_name", "unknown")].append(r)
-
-    train_recs, val_recs, test_recs = [], [], []
-    for _, recs in sorted(writers.items(), key=lambda kv: -len(kv[1])):
-        n = len(recs)
-        n_test = max(1, round(n * 0.1))
-        n_val = max(1, round(n * 0.1))
-        n_train = n - n_test - n_val
-        if n_train < 1:
-            n_train = 1
-            remaining = n - n_train
-            n_val = remaining // 2
-            n_test = remaining - n_val
-        sorted_recs = sorted(recs, key=lambda x: x["id"])
-        train_recs.extend(sorted_recs[:n_train])
-        val_recs.extend(sorted_recs[n_train : n_train + n_val])
-        test_recs.extend(sorted_recs[n_train + n_val :])
-
-    return train_recs, val_recs, test_recs
 
 
 def count_images(records: list[dict]) -> int:
@@ -273,7 +244,7 @@ Handwritten letter dataset from [Bréfasafn Árnastofnunar](https://brefasafn.ar
 
 ## Splits
 
-80/10/10 train/validation/test, stratified by writer to prevent data leakage.
+About 80/10/10 train/validation/test by letters. Each writer appears in only one split.
 
 ## Usage
 

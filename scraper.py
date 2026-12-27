@@ -3,13 +3,14 @@ import time
 import io
 import json
 from pathlib import Path
-from collections import defaultdict
 
 import requests
 from bs4 import BeautifulSoup
 from PIL import Image
 from datasets import Dataset, DatasetDict, Image as HFImage, Features, Value, Sequence
 from tqdm import tqdm
+
+from splits import split_records
 
 BASE_URL = "https://brefasafn.arnastofnun.is"
 LISTING_URL = f"{BASE_URL}/leit_bref.php?order_by=skra_nafn&rod=ASC"
@@ -244,36 +245,9 @@ def scrape_all(resume=False):
     return all_records
 
 def build_dataset(records):
-    print("\nStep 4: Building HuggingFace dataset with 80/10/10 split by writer...")
+    print("\nStep 4: Building HuggingFace dataset with writer-disjoint 80/10/10 split...")
 
-    writers = defaultdict(list)
-    for r in records:
-        w = r.get("writer_name", "unknown")
-        writers[w].append(r)
-
-    writer_items = list(writers.items())
-    writer_items.sort(key=lambda x: len(x[1]), reverse=True)
-
-    train_recs = []
-    val_recs = []
-    test_recs = []
-
-    for writer, recs in writer_items:
-        n = len(recs)
-        n_test = max(1, round(n * 0.1))
-        n_val = max(1, round(n * 0.1))
-        n_train = n - n_test - n_val
-
-        if n_train < 1:
-            n_train = 1
-            remaining = n - n_train
-            n_val = remaining // 2
-            n_test = remaining - n_val
-
-        sorted_recs = sorted(recs, key=lambda x: x["id"])
-        train_recs.extend(sorted_recs[:n_train])
-        val_recs.extend(sorted_recs[n_train:n_train + n_val])
-        test_recs.extend(sorted_recs[n_train + n_val:])
+    train_recs, val_recs, test_recs = split_records(records)
 
     print(f"  Train: {len(train_recs)}")
     print(f"  Val:   {len(val_recs)}")
