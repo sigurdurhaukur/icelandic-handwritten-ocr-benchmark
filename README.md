@@ -46,8 +46,6 @@ Handwritten letter dataset from [Bréfasafn Árnastofnunar](https://brefasafn.ar
 
 About 80/10/10 train/validation/test by letters. Each writer appears in only one split. Unidentified and very prolific writers are in train.
 
-**Note:** the version currently on Hugging Face still has the old split, where writers overlap.
-
 ## Citation
 
 If you use this dataset, please cite:
